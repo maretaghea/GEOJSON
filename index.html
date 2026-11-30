@@ -1,1 +1,231 @@
 
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Peta GeoJSON SIP Kleteran</title>
+
+    <link rel="stylesheet"
+          href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <style>
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+        }
+
+        #header {
+            padding: 12px 18px;
+            background: #246b45;
+            color: white;
+        }
+
+        #header h3 {
+            margin: 0 0 5px;
+        }
+
+        #map {
+            height: calc(100vh - 65px);
+            width: 100%;
+        }
+
+        .legend {
+            background: white;
+            padding: 10px;
+            line-height: 25px;
+            border-radius: 6px;
+            box-shadow: 0 1px 5px #999;
+        }
+
+        .legend span {
+            display: inline-block;
+            width: 15px;
+            height: 12px;
+            margin-right: 7px;
+        }
+    </style>
+</head>
+
+<body>
+
+<div id="header">
+    <h3>SIP KLETERAN</h3>
+    <small>Peta Data Spasial GeoJSON</small>
+</div>
+
+<div id="map"></div>
+
+<script>
+    const map = L.map('map').setView([-7.39, 110.35], 13);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    // URL DATA GITHUB
+    const urls = {
+        PL: 'https://raw.githubusercontent.com/maretaghea/GEOJSON/main/pl.geojson',
+        ZNT: 'https://raw.githubusercontent.com/maretaghea/GEOJSON/main/znt.geojson',
+        Persil: 'https://raw.githubusercontent.com/maretaghea/GEOJSON/main/persil.geojson',
+        Toponim: 'https://raw.githubusercontent.com/maretaghea/GEOJSON/main/toponim.geojson'
+    };
+
+    // Styling setiap layer
+    const styles = {
+        PL: {
+            color: '#26734d',
+            weight: 1,
+            fillColor: '#7dbb8a',
+            fillOpacity: 0.4
+        },
+        ZNT: {
+            color: '#d97706',
+            weight: 1,
+            fillColor: '#fbbf24',
+            fillOpacity: 0.35
+        },
+        Persil: {
+            color: '#333333',
+            weight: 1,
+            fillColor: '#bdbdbd',
+            fillOpacity: 0.4
+        }
+    };
+
+    // Mengamankan atribut sebelum ditampilkan dalam popup
+    function escapeHTML(value) {
+        return String(value ?? '-').replace(/[&<>"']/g, function(c) {
+            return {
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            }[c];
+        });
+    }
+
+    // Membuat popup berdasarkan seluruh atribut
+    function createPopup(feature) {
+        const props = feature.properties || {};
+
+        let html = '<div style="max-height:250px;overflow:auto">';
+        html += '<h4>Informasi Objek</h4>';
+        html += '<table style="border-collapse:collapse;width:100%">';
+
+        Object.entries(props).forEach(([key, value]) => {
+            html += `
+                <tr>
+                    <td style="padding:4px;border-bottom:1px solid #ddd">
+                        ${escapeHTML(key)}
+                    </td>
+                    <td style="padding:4px;border-bottom:1px solid #ddd">
+                        ${escapeHTML(value)}
+                    </td>
+                </tr>
+            `;
+        });
+
+        html += '</table></div>';
+        return html;
+    }
+
+    const overlays = {};
+    const allBounds = [];
+
+    // Memuat GeoJSON dari GitHub
+    async function loadLayer(name, url) {
+        try {
+            const response = await fetch(url);
+
+            if (!response.ok) {
+                throw new Error('HTTP ' + response.status);
+            }
+
+            const data = await response.json();
+
+            const layer = L.geoJSON(data, {
+                style: function() {
+                    return styles[name] || {
+                        color: '#2563eb',
+                        weight: 2
+                    };
+                },
+
+                pointToLayer: function(feature, latlng) {
+                    return L.circleMarker(latlng, {
+                        radius: 6,
+                        color: '#2563eb',
+                        fillColor: '#60a5fa',
+                        fillOpacity: 0.8
+                    });
+                },
+
+                onEachFeature: function(feature, featureLayer) {
+                    featureLayer.bindPopup(createPopup(feature));
+                }
+            });
+
+            overlays[name] = layer;
+            layer.addTo(map);
+
+            if (layer.getBounds().isValid()) {
+                allBounds.push(layer.getBounds());
+            }
+
+            console.log(name + ' berhasil dimuat');
+
+        } catch (error) {
+            console.error('Gagal memuat ' + name, error);
+        }
+    }
+
+    // Memuat seluruh layer
+    async function initMap() {
+        await Promise.all(
+            Object.entries(urls).map(([name, url]) => loadLayer(name, url))
+        );
+
+        L.control.layers(null, overlays, {
+            collapsed: false
+        }).addTo(map);
+
+        if (allBounds.length > 0) {
+            const bounds = allBounds.reduce(
+                (result, current) => result.extend(current),
+                L.latLngBounds(allBounds[0].getSouthWest(),
+                               allBounds[0].getNorthEast())
+            );
+
+            map.fitBounds(bounds, { padding: [20, 20] });
+        }
+    }
+
+    initMap();
+
+    // Legenda
+    const legend = L.control({ position: 'bottomright' });
+
+    legend.onAdd = function() {
+        const div = L.DomUtil.create('div', 'legend');
+
+        div.innerHTML = `
+            <strong>Legenda</strong><br>
+            <span style="background:#7dbb8a"></span> PL<br>
+            <span style="background:#fbbf24"></span> ZNT<br>
+            <span style="background:#bdbdbd"></span> Persil<br>
+            <span style="background:#60a5fa;border-radius:50%"></span> Toponim
+        `;
+
+        return div;
+    };
+
+    legend.addTo(map);
+</script>
+
+</body>
+</html>
+
